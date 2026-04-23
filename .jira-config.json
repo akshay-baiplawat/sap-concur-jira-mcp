@@ -1,0 +1,49 @@
+[
+  {
+    "projectKey": "CONCUR",
+    "fieldMappings": {
+      "Epic Name": "customfield_10011",
+      "Epic Link": "customfield_10014",
+      "Sprint": "customfield_10020",
+      "Story Points": "customfield_10026",
+      "Labels": "labels"
+    },
+    "create_issue_template": [
+      {
+        "type": "Bug",
+        "summary": "",
+        "description": "*Current behavior:*\n\n\n*Expected behavior:*\n\n\n*Steps to reproduce:*\n1. \n2. \n3. \n\n*Environment:*\nInstance: \nUser: \nDevice: ",
+        "issuetype": {"name": "Bug"},
+        "priority": {"name": "Medium"},
+        "labels": []
+      },
+      {
+        "type": "Story",
+        "summary": "",
+        "description": "*As a* [user type]\n*I want* [goal]\n*So that* [benefit]\n\n*Acceptance Criteria:*\n- [ ] \n- [ ] \n- [ ] ",
+        "issuetype": {"name": "Story"},
+        "priority": {"name": "Medium"}
+      },
+      {
+        "type": "Task",
+        "summary": "",
+        "description": "",
+        "issuetype": {"name": "Task"},
+        "priority": {"name": "Medium"}
+      },
+      {
+        "type": "Epic",
+        "summary": "",
+        "description": "",
+        "issuetype": {"name": "Epic"}
+      },
+      {
+        "type": "Sub-task",
+        "summary": "",
+        "description": "",
+        "issuetype": {"name": "Sub-task"},
+        "parent": {"key": ""}
+      }
+    ]
+  }
+]

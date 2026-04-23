@@ -1,0 +1,294 @@
+# Concur Jira MCP
+
+MCP (Model Context Protocol) server for Concur Jira (jira.concur.com) search and ticket management functionality.
+
+## Quick Start
+
+### Prerequisites
+- Ensure your environment has Node.js installed, node version >= 20.0
+- This MCP supports both cookie-based access and API token-based Jira access
+- Ensure you can properly authenticate and access jira.concur.com on your device
+
+### Local Installation
+
+```bash
+git clone https://github.com/akshay-baiplawat/sap-concur-jira-mcp.git
+cd sap-concur-jira-mcp
+npm install
+npm run build
+```
+
+Configure the locally running MCP server in your AI client:
+
+```json
+{
+  "mcpServers": {
+    "concur-jira": {
+      "command": "node",
+      "args": ["/path/to/sap-concur-jira-mcp/dist/index.js"],
+      "env": {
+        "JIRA_DOMAIN": "jira.concur.com",
+        "JIRA_API_TOKEN": "your-api-token-here"
+      }
+    }
+  }
+}
+```
+
+## Authentication Methods
+
+### 1. API Token Authentication (Recommended)
+
+API token authentication uses Jira personal access tokens.
+
+**Configuration:**
+```json
+{
+  "mcpServers": {
+    "concur-jira": {
+      "command": "node",
+      "args": ["/path/to/sap-concur-jira-mcp/dist/index.js"],
+      "env": {
+        "JIRA_DOMAIN": "jira.concur.com",
+        "JIRA_API_TOKEN": "your-api-token-here"
+      }
+    }
+  }
+}
+```
+
+**Environment Variables:**
+- `JIRA_DOMAIN`: Your Jira domain (default: "jira.concur.com")
+- `JIRA_API_TOKEN`: Jira personal access token
+
+**How to get a Jira API token:**
+1. Log in to jira.concur.com
+2. Go to Profile → Personal Access Tokens
+3. Create a new token with appropriate permissions
+
+### 2. Cookie-based Authentication (Alternative)
+
+Cookie-based authentication uses browser session cookies.
+
+**Configuration:**
+```json
+{
+  "mcpServers": {
+    "concur-jira": {
+      "command": "node",
+      "args": ["/path/to/sap-concur-jira-mcp/dist/index.js"],
+      "env": {
+        "JIRA_DOMAIN": "jira.concur.com",
+        "AUTH_COOKIE_DIR": "/path/to/your/cookie_file_store_folder"
+      }
+    }
+  }
+}
+```
+
+**Environment Variables:**
+- `JIRA_DOMAIN`: Your Jira domain (default: "jira.concur.com")
+- `AUTH_COOKIE_DIR`: Directory where cookies are stored (optional, defaults to `~/.sap-mcp/cookies/sap-jira`)
+
+## Available Tools
+
+### Core Issue Operations
+1. **create_issue**: Create a new Jira issue
+2. **search_issues**: Search issues with advanced filters (supports sprint, JQL extensions, etc.)
+3. **get_issue**: Get detailed information for a specific issue
+4. **update_issue**: Update an existing issue's fields
+5. **delete_issue**: Delete an issue (use with caution)
+
+### Comment Operations
+6. **add_comment**: Add a comment to an issue
+7. **delete_comment**: Delete a comment from an issue
+
+### User Information
+8. **get_user_info**: Get detailed user information (name, email, display name, etc.)
+9. **get_user_id**: Get user ID (can be used as assignee)
+
+### Field Metadata
+10. **get_field_metadata**: Get metadata for a specific field
+11. **get_field_metadata_by_name**: Get field metadata by field name
+12. **get_required_fields_structure**: Get required fields structure for creating a specific issue type
+13. **get_project_issue_types**: Get all issue types for a project
+
+### Sprint Management
+14. **get_issue_sprint_values**: Get sprint values for a specific issue
+15. **get_project_sprint_values**: Get sprint values for a project
+16. **update_issue_sprint**: Update an issue's sprint (using Agile API)
+
+### JQL Query Helper
+17. **jql_examples**: Get JQL examples with current Jira metadata (projects, fields, statuses, etc.)
+
+## Usage Examples
+
+### Search issues
+```json
+{
+  "tool": "search_issues",
+  "arguments": {
+    "projectKey": "CONCUR",
+    "jql": "status = Open",
+    "maxResults": 20
+  }
+}
+```
+
+### Get issue details
+```json
+{
+  "tool": "get_issue",
+  "arguments": {
+    "issueKey": "CONCUR-12345"
+  }
+}
+```
+
+### Create a new issue
+```json
+{
+  "tool": "create_issue",
+  "arguments": {
+    "projectKey": "CONCUR",
+    "summary": "Fix login bug",
+    "description": "Users cannot login after latest deployment",
+    "type": "Bug"
+  }
+}
+```
+
+### Update an existing issue
+```json
+{
+  "tool": "update_issue",
+  "arguments": {
+    "issueKey": "CONCUR-12345",
+    "summary": "Updated summary",
+    "description": "Updated description"
+  }
+}
+```
+
+### Add a comment to an issue
+```json
+{
+  "tool": "add_comment",
+  "arguments": {
+    "issue_key": "CONCUR-12345",
+    "comment": "Issue reproduced and fix is in progress"
+  }
+}
+```
+
+## Template Configuration
+
+### Configure the `.jira-config.json` file
+
+`.jira-config.json` is a template configuration file for issue creation.
+
+**Configuration Example**:
+
+```json
+[
+  {
+    "projectKey": "CONCUR",
+    "create_issue_template": [
+      {
+        "type": "Bug",
+        "summary": "",
+        "description": "*Current behavior:*\n\n*Expected behavior:*\n\n*Steps to reproduce:*\n1. \n2. \n3. ",
+        "issuetype": {"name": "Bug"},
+        "priority": {"name": "Medium"}
+      },
+      {
+        "type": "Story",
+        "summary": "",
+        "description": "*As a* [user type]\n*I want* [goal]\n*So that* [benefit]",
+        "issuetype": {"name": "Story"},
+        "priority": {"name": "Medium"}
+      }
+    ]
+  }
+]
+```
+
+**Template Description**:
+- **projectKey**: Project key value from your Concur Jira
+- **create_issue_template**: Array of issue creation templates for this project
+- **type**: Issue type (Bug, Story, Task, Epic, Sub-task)
+- **Required fields**: `summary` is typically required
+- **Custom fields**: Fields starting with `customfield_` are custom fields
+
+## Environment Variables
+
+### General Configuration
+- **`JIRA_DOMAIN`**: Jira server domain
+  - Default: `jira.concur.com`
+
+- **`JIRA_CONFIG_DIR`**: Configuration file path (optional)
+  - Directory for storing `.jira-config.json` configuration file
+  - Default: `dist/` directory (module installation location)
+
+### API Token Authentication
+- **`JIRA_API_TOKEN`**: Jira personal access token
+  ```bash
+  export JIRA_API_TOKEN="your-api-token-here"
+  ```
+
+### Cookie Authentication
+- **`AUTH_COOKIE_DIR`**: Cookie storage directory (optional)
+  ```bash
+  export AUTH_COOKIE_DIR="/custom/path/to/cookies"
+  ```
+
+## Error Handling
+
+### Common Errors
+
+- `NETWORK_ERROR`: Check connectivity to jira.concur.com
+- `TICKET_NOT_FOUND`: Invalid ticket key or no access
+- `INVALID_TICKET_KEY`: Incorrect ticket key format
+- `JQL_ERROR`: Invalid JQL query syntax
+- `401 Unauthorized`: Invalid or expired API token
+
+### Troubleshooting
+
+**"Cannot connect to MCP server"**
+- Verify the path to `dist/index.js` is correct in your client configuration
+- Ensure the project is built: `npm run build`
+- Check that Node.js is installed and accessible
+
+**"Authentication Required" errors**
+- Verify your JIRA_API_TOKEN is valid
+- Check if the token has the required permissions
+- Ensure you have access to jira.concur.com
+
+**"JQL query failed"**
+- First use the `jql_examples` tool to get current metadata
+- Verify project names and field IDs are correct
+- Test JQL syntax with simple queries first
+
+### Debug Mode
+
+Enable verbose logging:
+```bash
+DEBUG=* npm start
+```
+
+## Development
+
+```bash
+# Build
+npm run build
+
+# Development mode
+npm run dev
+
+# Start built version
+npm start
+```
+
+## License
+
+MIT License
