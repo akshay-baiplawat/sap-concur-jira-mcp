@@ -230,3 +230,73 @@ export interface UploadAttachmentRequest {
 export interface DeleteAttachmentRequest {
   attachment_id: string;
 }
+
+/**
+ * Get issue with linked issues request interface
+ */
+export interface GetIssueWithLinkedIssuesRequest {
+  issue_key: string;
+  include_attachments?: boolean;
+}
+
+/**
+ * Linked issue entry in a response
+ */
+export interface LinkedIssueEntry {
+  linkType: string;
+  direction: "inward" | "outward";
+  issueKey: string;
+  summary?: string;
+  status?: string;
+  type?: string;
+  assignee?: string;
+  priority?: string;
+  fetchError?: boolean;
+  errorMessage?: string;
+}
+
+/**
+ * Get epic issues request interface
+ */
+export interface GetEpicIssuesRequest {
+  epic_key: string;
+  status?: string;
+  maxResults?: number;
+}
+
+/**
+ * Link issues request interface
+ */
+export interface LinkIssuesRequest {
+  inward_issue_key: string;
+  outward_issue_key: string;
+  link_type: string;
+  comment?: string;
+}
+
+/**
+ * Get issue changelog request interface
+ */
+export interface GetIssueChangelogRequest {
+  issue_key: string;
+  maxResults?: number;
+  fields?: string;
+}
+
+/**
+ * Changelog entry
+ */
+export interface ChangelogEntry {
+  date: string;
+  author: string;
+  changes: Array<{ field: string; from: string | null; to: string | null }>;
+}
+
+/**
+ * Bulk get issues request interface
+ */
+export interface BulkGetIssuesRequest {
+  issue_keys: string[];
+  fields?: string;
+  include_attachments?: boolean;
+}

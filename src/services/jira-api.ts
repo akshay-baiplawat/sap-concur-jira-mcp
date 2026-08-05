@@ -21,6 +21,13 @@ import {
   DownloadAttachmentRequest,
   UploadAttachmentRequest,
   DeleteAttachmentRequest,
+  GetIssueWithLinkedIssuesRequest,
+  LinkedIssueEntry,
+  GetEpicIssuesRequest,
+  LinkIssuesRequest,
+  GetIssueChangelogRequest,
+  ChangelogEntry,
+  BulkGetIssuesRequest,
 } from "../models/types.js";
 import { ConfigService } from "./config-service.js";
 import { AuthManager } from "./auth-manager.js";
@@ -3588,6 +3595,309 @@ export class JiraApiService {
         ErrorCode.InternalError,
         error instanceof Error ? error.message : String(error),
       );
+    }
+  }
+
+  /**
+   * Get an issue and all its linked issues in a single call
+   */
+  async getIssueWithLinkedIssues(request: GetIssueWithLinkedIssuesRequest): Promise<any> {
+    try {
+      const mainIssue = await this.getIssue({ issue_key: request.issue_key });
+
+      const issueLinks: any[] = mainIssue.fields?.issuelinks || [];
+
+      const linkedIssueEntries: LinkedIssueEntry[] = await Promise.all(
+        issueLinks.map(async (link: any): Promise<LinkedIssueEntry> => {
+          const direction: "inward" | "outward" = link.inwardIssue ? "inward" : "outward";
+          const linkedIssueRef = link.inwardIssue || link.outwardIssue;
+          const linkedKey: string = linkedIssueRef?.key;
+          const linkType: string = link.type?.name || "Unknown";
+
+          if (!linkedKey) {
+            return { linkType, direction, issueKey: "UNKNOWN", fetchError: true, errorMessage: "No issue key found in link" };
+          }
+
+          try {
+            const linked = await this.getIssue({ issue_key: linkedKey });
+            return {
+              linkType,
+              direction,
+              issueKey: linkedKey,
+              summary: linked.fields?.summary,
+              status: linked.fields?.status?.name,
+              type: linked.fields?.issuetype?.name,
+              assignee: linked.fields?.assignee?.displayName || linked.fields?.assignee?.name,
+              priority: linked.fields?.priority?.name,
+            };
+          } catch (err: any) {
+            return {
+              linkType,
+              direction,
+              issueKey: linkedKey,
+              fetchError: true,
+              errorMessage: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }),
+      );
+
+      return {
+        issue: mainIssue,
+        linkedIssues: linkedIssueEntries,
+      };
+    } catch (error) {
+      this.handleApiError(error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get all issues belonging to a given Epic
+   */
+  async getEpicIssues(request: GetEpicIssuesRequest): Promise<any> {
+    try {
+      const epicIssue = await this.getIssue({ issue_key: request.epic_key });
+
+      if (epicIssue.fields?.issuetype?.name?.toLowerCase() !== "epic") {
+        throw new McpError(
+          ErrorCode.InvalidRequest,
+          `Issue ${request.epic_key} is not an Epic (type: ${epicIssue.fields?.issuetype?.name})`,
+        );
+      }
+
+      let jql = `"Epic Link" = ${request.epic_key}`;
+      if (request.status) {
+        jql += ` AND status = "${request.status}"`;
+      }
+      jql += " ORDER BY updated DESC";
+
+      const maxResults = request.maxResults ?? 50;
+
+      const response = await this.axiosInstance.get("/search", {
+        params: { jql, maxResults },
+      });
+
+      const issues: any[] = response.data.issues || [];
+
+      const epicDetails = {
+        key: epicIssue.key,
+        summary: epicIssue.fields?.summary,
+        status: epicIssue.fields?.status?.name,
+        description: epicIssue.fields?.description,
+      };
+
+      const childIssues = issues.map((issue: any) => ({
+        issueKey: issue.key,
+        summary: issue.fields?.summary,
+        status: issue.fields?.status?.name,
+        type: issue.fields?.issuetype?.name,
+        assignee: issue.fields?.assignee?.displayName || issue.fields?.assignee?.name,
+        priority: issue.fields?.priority?.name,
+        sprint: issue.fields?.customfield_12740,
+      }));
+
+      return {
+        epic: epicDetails,
+        issues: childIssues,
+        total: response.data.total,
+      };
+    } catch (error) {
+      this.handleApiError(error);
+      throw error;
+    }
+  }
+
+  /**
+   * Create a link between two Jira issues
+   */
+  async linkIssues(request: LinkIssuesRequest): Promise<any> {
+    try {
+      const body: any = {
+        type: { name: request.link_type },
+        inwardIssue: { key: request.inward_issue_key },
+        outwardIssue: { key: request.outward_issue_key },
+      };
+
+      if (request.comment) {
+        body.comment = { body: request.comment };
+      }
+
+      await this.axiosInstance.post("/issueLink", body);
+
+      return {
+        success: true,
+        message: `Successfully linked ${request.inward_issue_key} → ${request.outward_issue_key} with type "${request.link_type}"`,
+        inwardIssue: request.inward_issue_key,
+        outwardIssue: request.outward_issue_key,
+        linkType: request.link_type,
+      };
+    } catch (error) {
+      this.handleApiError(error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get the full change history of a Jira issue
+   */
+  async getIssueChangelog(request: GetIssueChangelogRequest): Promise<any> {
+    try {
+      const maxResults = request.maxResults ?? 50;
+      const fieldFilter = request.fields
+        ? request.fields.split(",").map((f) => f.trim().toLowerCase())
+        : null;
+
+      // Fetch first page with expand=changelog
+      const firstResponse = await this.axiosInstance.get(`/issue/${request.issue_key}`, {
+        params: { expand: "changelog", "changelog.maxResults": maxResults },
+      });
+
+      const issue = firstResponse.data;
+      const changelogData = issue.changelog;
+
+      if (!changelogData) {
+        return { issueKey: request.issue_key, changelog: [], total: 0, message: "No changelog data available" };
+      }
+
+      let histories: any[] = changelogData.histories || [];
+
+      // Paginate if there are more results
+      const total: number = changelogData.total || histories.length;
+      if (histories.length < total && histories.length < maxResults) {
+        const remaining = Math.min(maxResults - histories.length, total - histories.length);
+        if (remaining > 0) {
+          const pageResponse = await this.axiosInstance.get(`/issue/${request.issue_key}/changelog`, {
+            params: { maxResults: remaining, startAt: histories.length },
+          });
+          histories = histories.concat(pageResponse.data.values || []);
+        }
+      }
+
+      let entries: ChangelogEntry[] = histories.map((history: any) => {
+        const changes = (history.items || []).map((item: any) => ({
+          field: item.field,
+          from: item.fromString ?? null,
+          to: item.toString ?? null,
+        }));
+
+        return {
+          date: history.created,
+          author: history.author?.displayName || history.author?.name || "Unknown",
+          changes,
+        };
+      });
+
+      // Apply field filter if requested
+      if (fieldFilter) {
+        entries = entries
+          .map((entry) => ({
+            ...entry,
+            changes: entry.changes.filter((c) => fieldFilter.includes(c.field.toLowerCase())),
+          }))
+          .filter((entry) => entry.changes.length > 0);
+      }
+
+      // Sort newest first
+      entries.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+      if (entries.length === 0) {
+        return {
+          issueKey: request.issue_key,
+          changelog: [],
+          total: 0,
+          message: fieldFilter
+            ? `No changelog entries found for fields: ${request.fields}`
+            : "Changelog is empty",
+        };
+      }
+
+      return {
+        issueKey: request.issue_key,
+        changelog: entries,
+        total: entries.length,
+      };
+    } catch (error) {
+      this.handleApiError(error);
+      throw error;
+    }
+  }
+
+  /**
+   * Fetch multiple Jira issues in a single call by providing a list of issue keys
+   */
+  async bulkGetIssues(request: BulkGetIssuesRequest): Promise<any> {
+    try {
+      const { issue_keys, fields, include_attachments = false } = request;
+
+      if (!issue_keys || issue_keys.length === 0) {
+        throw new McpError(ErrorCode.InvalidRequest, "issue_keys must contain at least 1 key");
+      }
+
+      if (issue_keys.length > 50) {
+        throw new McpError(ErrorCode.InvalidRequest, `issue_keys exceeds the 50-key maximum (got ${issue_keys.length})`);
+      }
+
+      const results = await Promise.all(
+        issue_keys.map(async (key: string) => {
+          try {
+            const issue = await this.getIssue({ issue_key: key });
+
+            let attachmentData: any = undefined;
+            if (include_attachments && issue.fields?.attachment?.length > 0) {
+              try {
+                attachmentData = await this.downloadAttachment({ issue_key: key });
+              } catch {
+                // attachment failure is non-fatal per-issue
+              }
+            }
+
+            const baseResult: any = {
+              issueKey: issue.key,
+              summary: issue.fields?.summary,
+              status: issue.fields?.status?.name,
+              type: issue.fields?.issuetype?.name,
+              assignee: issue.fields?.assignee?.displayName || issue.fields?.assignee?.name,
+              priority: issue.fields?.priority?.name,
+              description: issue.fields?.description,
+              labels: issue.fields?.labels,
+              sprint: issue.fields?.customfield_12740,
+              epicLink: issue.fields?.customfield_15140,
+            };
+
+            if (fields) {
+              const requestedFields = fields.split(",").map((f) => f.trim());
+              for (const f of requestedFields) {
+                if (!(f in baseResult) && issue.fields?.[f] !== undefined) {
+                  baseResult[f] = issue.fields[f];
+                }
+              }
+            }
+
+            if (attachmentData) {
+              baseResult.attachments = attachmentData;
+            }
+
+            return baseResult;
+          } catch (err: any) {
+            return {
+              issueKey: key,
+              fetchError: true,
+              errorMessage: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }),
+      );
+
+      const allFailed = results.every((r: any) => r.fetchError);
+      if (allFailed) {
+        throw new McpError(ErrorCode.InternalError, "All issue fetches failed. Check the issue keys and permissions.");
+      }
+
+      return { issues: results, total: results.length };
+    } catch (error) {
+      this.handleApiError(error);
+      throw error;
     }
   }
 

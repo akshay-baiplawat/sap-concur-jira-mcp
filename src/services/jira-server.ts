@@ -16,6 +16,7 @@ import { logger } from "../utils/logger.js";
  * Jira server class
  */
 export class JiraServer {
+  private readonly readonlyMode = true;
   private server: McpServer;
   private jiraApiService: JiraApiService | null = null;
   private formatterService: FormatterService | null = null;
@@ -98,6 +99,12 @@ export class JiraServer {
       logger.debug(
         "[initializeServices] Services already initialized, skipping",
       );
+    }
+  }
+
+  private assertWriteAllowed(): void {
+    if (this.readonlyMode) {
+      throw new Error("This tool is disabled: the MCP is running in read-only mode.");
     }
   }
 
@@ -1098,6 +1105,7 @@ export class JiraServer {
         },
       },
       async (args) => {
+        this.assertWriteAllowed();
         await this.initializeServices();
 
         if (
@@ -1578,6 +1586,7 @@ export class JiraServer {
         },
       },
       async (args) => {
+        this.assertWriteAllowed();
         await this.initializeServices();
 
         if (!this.jiraApiService || !this.formatterService) {
@@ -1609,7 +1618,7 @@ export class JiraServer {
       "get_issue",
       {
         title: "Get Issue",
-        description: "Get details of a specific issue",
+        description: "Get details of a specific issue, including attachments by default.",
         inputSchema: {
           issue_key: z.string().describe("Issue key (e.g., MOB-123)"),
           fields: z
@@ -1617,6 +1626,13 @@ export class JiraServer {
             .optional()
             .describe(
               "Comma-separated list of specific fields to display. If not provided, only template fields will be shown.",
+            ),
+          include_attachments: z
+            .boolean()
+            .optional()
+            .default(true)
+            .describe(
+              "Whether to download attachments for this issue. Defaults to true.",
             ),
         },
       },
@@ -1649,14 +1665,45 @@ export class JiraServer {
           }
         }
 
-        return {
-          content: [
-            {
+        const contentBlocks: any[] = [
+          {
+            type: "text",
+            text: this.formatterService.formatIssue(issue),
+          },
+        ];
+
+        // Auto-download attachments if present and requested (default true)
+        if ((args.include_attachments !== false) && issue.fields?.attachment && issue.fields.attachment.length > 0) {
+          try {
+            const attachmentResult = await this.jiraApiService.downloadAttachment({
+              issue_key: args.issue_key,
+            });
+
+            const summary = attachmentResult.attachments
+              .map((a: any) => `- ${a.filename} (${a.size} bytes, ${a.mimeType})`)
+              .join("\n");
+
+            contentBlocks.push({
               type: "text",
-              text: this.formatterService.formatIssue(issue),
-            },
-          ],
-        };
+              text: `\nAttachments (${attachmentResult.count}):\n${summary}`,
+            });
+            contentBlocks.push({
+              type: "resource",
+              resource: {
+                uri: `jira://${args.issue_key}/attachments`,
+                mimeType: "application/json",
+                text: JSON.stringify(attachmentResult, null, 2),
+              },
+            });
+          } catch (err) {
+            contentBlocks.push({
+              type: "text",
+              text: `\nAttachments found but could not be downloaded: ${(err as any).message}`,
+            });
+          }
+        }
+
+        return { content: contentBlocks };
       },
     );
 
@@ -1671,6 +1718,7 @@ export class JiraServer {
         },
       },
       async (args) => {
+        this.assertWriteAllowed();
         await this.initializeServices();
 
         if (!this.jiraApiService) {
@@ -1738,6 +1786,7 @@ export class JiraServer {
         },
       },
       async (args) => {
+        this.assertWriteAllowed();
         await this.initializeServices();
 
         if (!this.jiraApiService) {
@@ -1768,6 +1817,7 @@ export class JiraServer {
         },
       },
       async (args) => {
+        this.assertWriteAllowed();
         await this.initializeServices();
 
         if (!this.jiraApiService) {
@@ -1847,6 +1897,7 @@ export class JiraServer {
         },
       },
       async (args) => {
+        this.assertWriteAllowed();
         await this.initializeServices();
 
         if (!this.jiraApiService) {
@@ -1889,6 +1940,7 @@ export class JiraServer {
         },
       },
       async (args) => {
+        this.assertWriteAllowed();
         await this.initializeServices();
 
         if (!this.jiraApiService) {
@@ -1920,6 +1972,7 @@ export class JiraServer {
         },
       },
       async (args) => {
+        this.assertWriteAllowed();
         await this.initializeServices();
 
         if (!this.jiraApiService) {
@@ -2229,6 +2282,7 @@ export class JiraServer {
         },
       },
       async (args) => {
+        this.assertWriteAllowed();
         await this.initializeServices();
 
         if (!this.jiraApiService) {
@@ -2239,6 +2293,281 @@ export class JiraServer {
           args.issueKey,
           args.sprintId,
         );
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(result, null, 2),
+            },
+          ],
+        };
+      },
+    );
+
+    // Get Issue With Linked Issues Tool
+    this.server.registerTool(
+      "get_issue_with_linked_issues",
+      {
+        title: "Get Issue With Linked Issues",
+        description:
+          "Fetch a Jira issue and all its linked issues in a single call. " +
+          "Returns the full main issue details plus a linkedIssues array with linkType, direction (inward/outward), issueKey, summary, status, type, assignee, priority for each linked issue.",
+        inputSchema: {
+          issue_key: z.string().describe("Issue key (e.g., CSINT-2812)"),
+          include_attachments: z
+            .boolean()
+            .optional()
+            .default(false)
+            .describe("Whether to include attachments on the main issue. Defaults to false."),
+        },
+      },
+      async (args) => {
+        await this.initializeServices();
+
+        if (!this.jiraApiService || !this.formatterService || !this.templates) {
+          throw new Error("Services not initialized");
+        }
+
+        const result = await this.jiraApiService.getIssueWithLinkedIssues({
+          issue_key: args.issue_key,
+          include_attachments: args.include_attachments,
+        });
+
+        const mainIssue = result.issue;
+
+        const issueType = mainIssue.fields?.issuetype?.name;
+        if (issueType && this.templates) {
+          const template = this.templates.find(
+            (t) => t.type.toLowerCase() === issueType.toLowerCase(),
+          );
+          if (template) {
+            (mainIssue as any)._template = template;
+          }
+        }
+
+        const contentBlocks: any[] = [
+          {
+            type: "text",
+            text: this.formatterService.formatIssue(mainIssue),
+          },
+          {
+            type: "text",
+            text: `\nLinked Issues (${result.linkedIssues.length}):\n` +
+              JSON.stringify(result.linkedIssues, null, 2),
+          },
+        ];
+
+        if (args.include_attachments && mainIssue.fields?.attachment?.length > 0) {
+          try {
+            const attachmentResult = await this.jiraApiService.downloadAttachment({
+              issue_key: args.issue_key,
+            });
+            contentBlocks.push({
+              type: "resource",
+              resource: {
+                uri: `jira://${args.issue_key}/attachments`,
+                mimeType: "application/json",
+                text: JSON.stringify(attachmentResult, null, 2),
+              },
+            });
+          } catch (err) {
+            contentBlocks.push({
+              type: "text",
+              text: `\nAttachments found but could not be downloaded: ${(err as any).message}`,
+            });
+          }
+        }
+
+        return { content: contentBlocks };
+      },
+    );
+
+    // Get Epic Issues Tool
+    this.server.registerTool(
+      "get_epic_issues",
+      {
+        title: "Get Epic Issues",
+        description:
+          "Fetch all issues that belong to a given Epic. Returns the epic's own details plus an array of child issues with issueKey, summary, status, type, assignee, priority, sprint.",
+        inputSchema: {
+          epic_key: z.string().describe("The Epic issue key, e.g. CSINT-1234"),
+          status: z
+            .string()
+            .optional()
+            .describe('Filter by status, e.g. "In Progress", "Done"'),
+          maxResults: z
+            .number()
+            .optional()
+            .default(50)
+            .describe("Max issues to return (default: 50)"),
+        },
+      },
+      async (args) => {
+        await this.initializeServices();
+
+        if (!this.jiraApiService) {
+          throw new Error("Services not initialized");
+        }
+
+        const result = await this.jiraApiService.getEpicIssues({
+          epic_key: args.epic_key,
+          status: args.status,
+          maxResults: args.maxResults,
+        });
+
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(result, null, 2),
+            },
+          ],
+        };
+      },
+    );
+
+    // Link Issues Tool
+    this.server.registerTool(
+      "link_issues",
+      {
+        title: "Link Issues",
+        description:
+          "Create a link between two Jira issues.\n" +
+          "Common link type names: Causes, Blocks, Cloners, Relates, Duplicate.\n" +
+          "The link_type must match the exact Jira link type name.",
+        inputSchema: {
+          inward_issue_key: z
+            .string()
+            .describe("The issue on the inward side of the link, e.g. CSINT-2812"),
+          outward_issue_key: z
+            .string()
+            .describe("The issue on the outward side of the link, e.g. CSINT-1761"),
+          link_type: z
+            .string()
+            .describe(
+              'Link type name exactly as Jira expects it. Common values: "Causes", "Blocks", "Cloners", "Relates", "Duplicate"',
+            ),
+          comment: z
+            .string()
+            .optional()
+            .describe("Optional comment to add when creating the link"),
+        },
+      },
+      async (args) => {
+        this.assertWriteAllowed();
+        await this.initializeServices();
+
+        if (!this.jiraApiService) {
+          throw new Error("Services not initialized");
+        }
+
+        const result = await this.jiraApiService.linkIssues({
+          inward_issue_key: args.inward_issue_key,
+          outward_issue_key: args.outward_issue_key,
+          link_type: args.link_type,
+          comment: args.comment,
+        });
+
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(result, null, 2),
+            },
+          ],
+        };
+      },
+    );
+
+    // Get Issue Changelog Tool
+    this.server.registerTool(
+      "get_issue_changelog",
+      {
+        title: "Get Issue Changelog",
+        description:
+          "Fetch the full change history of a Jira issue — status transitions, field changes, assignee changes. " +
+          "Returns entries sorted newest first with date, author, and field changes (field, from, to).",
+        inputSchema: {
+          issue_key: z.string().describe("Issue key (e.g., CSINT-2812)"),
+          maxResults: z
+            .number()
+            .optional()
+            .default(50)
+            .describe("Max changelog entries to return (default: 50)"),
+          fields: z
+            .string()
+            .optional()
+            .describe(
+              'Comma-separated field names to filter history by, e.g. "status,assignee". If omitted, all fields are returned.',
+            ),
+        },
+      },
+      async (args) => {
+        await this.initializeServices();
+
+        if (!this.jiraApiService) {
+          throw new Error("Services not initialized");
+        }
+
+        const result = await this.jiraApiService.getIssueChangelog({
+          issue_key: args.issue_key,
+          maxResults: args.maxResults,
+          fields: args.fields,
+        });
+
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(result, null, 2),
+            },
+          ],
+        };
+      },
+    );
+
+    // Bulk Get Issues Tool
+    this.server.registerTool(
+      "bulk_get_issues",
+      {
+        title: "Bulk Get Issues",
+        description:
+          "Fetch multiple Jira issues in a single call by providing a list of issue keys. " +
+          "Maximum 50 keys per call. Issues are fetched in parallel. " +
+          "If an individual issue cannot be fetched, it is included in the result with fetchError: true.",
+        inputSchema: {
+          issue_keys: z
+            .array(z.string())
+            .describe(
+              'List of issue keys to fetch, e.g. ["CSINT-2812", "CSINT-1761"]. Maximum 50 keys.',
+            ),
+          fields: z
+            .string()
+            .optional()
+            .describe(
+              'Comma-separated fields to return for each issue, e.g. "summary,status,assignee,priority". ' +
+              "If omitted, returns: issueKey, summary, status, type, assignee, priority, description, labels, sprint, epicLink.",
+            ),
+          include_attachments: z
+            .boolean()
+            .optional()
+            .default(false)
+            .describe("Whether to include attachments for each issue. Defaults to false."),
+        },
+      },
+      async (args) => {
+        await this.initializeServices();
+
+        if (!this.jiraApiService) {
+          throw new Error("Services not initialized");
+        }
+
+        const result = await this.jiraApiService.bulkGetIssues({
+          issue_keys: args.issue_keys,
+          fields: args.fields,
+          include_attachments: args.include_attachments,
+        });
+
         return {
           content: [
             {
